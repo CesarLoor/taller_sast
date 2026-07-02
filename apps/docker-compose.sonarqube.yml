@@ -1,0 +1,163 @@
+﻿version: "3.8"
+
+# =====================================================
+#  SonarQube Community Edition -- Taller SAST
+#  Proyectos: auth-service | products | frontend
+#
+#  INICIO RAPIDO:
+#    1. docker compose -f docker-compose.sonarqube.yml up -d sonarqube
+#    2. Abrir http://localhost:9000  (admin / admin)
+#    3. Crear proyectos y obtener token
+#    4. $env:SONAR_TOKEN="<token>"
+#    5. docker compose -f docker-compose.sonarqube.yml --profile scan up
+# =====================================================
+
+services:
+
+  # ----------------------------------------------------
+  #  PostgreSQL – base de datos de SonarQube
+  # ----------------------------------------------------
+  sonarqube-db:
+    image: postgres:15-alpine
+    container_name: sonarqube_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sonar
+      POSTGRES_PASSWORD: sonar
+      POSTGRES_DB: sonarqube
+    volumes:
+      - sonarqube_db_data:/var/lib/postgresql/data
+    networks:
+      - sonarnet
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonarqube"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------
+  #  SonarQube Community Server
+  #  UI: http://localhost:9000
+  #  Credenciales iniciales: admin / admin
+  # ----------------------------------------------------
+  sonarqube:
+    image: sonarqube:community
+    container_name: sonarqube
+    depends_on:
+      sonarqube-db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://sonarqube-db:5432/sonarqube
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: sonar
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    ports:
+      - "9000:9000"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    networks:
+      - sonarnet
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+  # ====================================================
+  #  SCANNERS
+  #  Usan el sonar-project.properties de cada proyecto.
+  #  Requieren: SONAR_TOKEN=<token>
+  #
+  #  Ejecutar todos:
+  #    docker compose -f docker-compose.sonarqube.yml --profile scan up --abort-on-container-exit
+  #
+  #  Ejecutar uno solo:
+  #    docker compose -f docker-compose.sonarqube.yml run --rm sonar-auth-service
+  # ====================================================
+
+  # ----------------------------------------------------
+  #  Scanner: auth-service  (NestJS / TypeScript)
+  # ----------------------------------------------------
+  sonar-auth-service:
+    image: sonarsource/sonar-scanner-cli:latest
+    container_name: sonar_scanner_auth
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+      SONAR_TOKEN: ${SONAR_TOKEN}
+      SONAR_SCANNER_OPTS: "-Xmx512m"
+    volumes:
+      # El sonar-project.properties esta dentro del proyecto
+      - ./auth-service:/usr/src:ro
+    working_dir: /usr/src
+    # Sin -D flags: todo viene de sonar-project.properties
+    command: sonar-scanner -Dsonar.host.url=http://sonarqube:9000 -Dsonar.token=${SONAR_TOKEN}
+    networks:
+      - sonarnet
+    profiles:
+      - scan
+
+  # ----------------------------------------------------
+  #  Scanner: products  (NestJS / TypeScript)
+  # ----------------------------------------------------
+  sonar-products:
+    image: sonarsource/sonar-scanner-cli:latest
+    container_name: sonar_scanner_products
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+      SONAR_TOKEN: ${SONAR_TOKEN}
+      SONAR_SCANNER_OPTS: "-Xmx512m"
+    volumes:
+      - ./products:/usr/src:ro
+    working_dir: /usr/src
+    command: sonar-scanner -Dsonar.host.url=http://sonarqube:9000 -Dsonar.token=${SONAR_TOKEN}
+    networks:
+      - sonarnet
+    profiles:
+      - scan
+
+  # ----------------------------------------------------
+  #  Scanner: frontend  (React + Vite / TypeScript)
+  # ----------------------------------------------------
+  sonar-frontend:
+    image: sonarsource/sonar-scanner-cli:latest
+    container_name: sonar_scanner_frontend
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+      SONAR_TOKEN: ${SONAR_TOKEN}
+      SONAR_SCANNER_OPTS: "-Xmx512m"
+    volumes:
+      - ./frontend:/usr/src:ro
+    working_dir: /usr/src
+    command: sonar-scanner -Dsonar.host.url=http://sonarqube:9000 -Dsonar.token=${SONAR_TOKEN}
+    networks:
+      - sonarnet
+    profiles:
+      - scan
+
+# =====================================================
+volumes:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:
+  sonarqube_db_data:
+
+networks:
+  sonarnet:
+    driver: bridge
